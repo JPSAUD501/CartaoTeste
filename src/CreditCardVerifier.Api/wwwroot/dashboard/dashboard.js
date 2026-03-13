@@ -1,25 +1,50 @@
+const batchLibrary = [
+  { cardNumber: "4111111111111111", cardholderName: "Maria de Souza", birthDate: "1990-05-20", expected: "valid" },
+  { cardNumber: "4111111111111", cardholderName: "Maria de Souza", birthDate: "1990-05-20", expected: "invalid" },
+  { cardNumber: "4012888888881881", cardholderName: "Marina Prado", birthDate: "1988-11-02", expected: "valid" },
+  { cardNumber: "378282246310005", cardholderName: "Bianca Melo", birthDate: "1985-07-15", expected: "valid" },
+  { cardNumber: "6011111111111117", cardholderName: "Carlos Dias", birthDate: "1992-09-03", expected: "valid" },
+  { cardNumber: "5105105105105100", cardholderName: "Rafael Campos", birthDate: "1991-04-18", expected: "valid" },
+  { cardNumber: "5105105105105106", cardholderName: "Livia Moura", birthDate: "1994-12-28", expected: "invalid" },
+  { cardNumber: "9111111111111111", cardholderName: "Ana Matos", birthDate: "1987-01-12", expected: "invalid" },
+  { cardNumber: "4111A11111111111", cardholderName: "Joao Teste", birthDate: "1990-08-10", expected: "invalid" }
+];
+
 const state = {
   activeTraceId: null,
   summary: null,
   cards: [],
   events: [],
   timelineEvents: [],
-  connection: null
+  connection: null,
+  batchRunning: false,
+  batchStats: { total: 0, success: 0, failure: 0, completed: 0 }
 };
 
 const form = document.getElementById("card-form");
 const submitButton = document.getElementById("submit-button");
+const batchButton = document.getElementById("batch-button");
+const batchButtonHeavy = document.getElementById("batch-button-heavy");
 const hubStatus = document.getElementById("hub-status");
 const activeTrace = document.getElementById("active-trace");
 const cardsList = document.getElementById("cards-list");
 const eventsList = document.getElementById("events-list");
 const timelineEmpty = document.getElementById("timeline-empty");
+const batchLog = document.getElementById("batch-log");
+const batchBar = document.getElementById("batch-bar");
 
 const metrics = {
   cards: document.getElementById("metric-cards"),
   success: document.getElementById("metric-success"),
   rejected: document.getElementById("metric-rejected"),
   consumed: document.getElementById("metric-consumed")
+};
+
+const batchMetrics = {
+  total: document.getElementById("batch-total"),
+  success: document.getElementById("batch-success"),
+  failure: document.getElementById("batch-failure"),
+  progress: document.getElementById("batch-progress")
 };
 
 const responseFields = {
@@ -39,6 +64,8 @@ initialize().catch((error) => {
 async function initialize() {
   bindPresets();
   bindForm();
+  bindBatchButtons();
+  resetBatchView();
   await loadInitialData();
   await connectHub();
 }
@@ -64,54 +91,191 @@ function bindForm() {
       birthDate: document.getElementById("birth-date").value
     };
 
-    submitButton.disabled = true;
+    await runSingleValidation(payload);
+  });
+}
+
+function bindBatchButtons() {
+  batchButton.addEventListener("click", () => {
+    void runBatch(batchLibrary);
+  });
+
+  batchButtonHeavy.addEventListener("click", () => {
+    const heavyBatch = [...batchLibrary, ...batchLibrary, ...batchLibrary].map((item, index) => ({
+      ...item,
+      cardholderName: `${item.cardholderName} ${index + 1}`
+    }));
+
+    void runBatch(heavyBatch);
+  });
+}
+
+async function runSingleValidation(payload) {
+  const result = await submitCard(payload, { updateFocusTrace: true, announcePending: true });
+  if (result) {
+    await refreshData();
+    renderTimeline();
+  }
+}
+
+async function runBatch(entries) {
+  if (state.batchRunning) {
+    return;
+  }
+
+  state.batchRunning = true;
+  batchButton.disabled = true;
+  batchButtonHeavy.disabled = true;
+  state.batchStats = { total: entries.length, success: 0, failure: 0, completed: 0 };
+  batchLog.innerHTML = "";
+  renderBatchStats();
+
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    const result = await submitCard(entry, { updateFocusTrace: index === entries.length - 1, announcePending: false });
+    state.batchStats.completed += 1;
+
+    if (result && result.ok) {
+      state.batchStats.success += 1;
+    } else {
+      state.batchStats.failure += 1;
+    }
+
+    appendBatchLogEntry(entry, result, index + 1, entries.length);
+    renderBatchStats();
+    await delay(220);
+  }
+
+  await refreshData();
+  state.batchRunning = false;
+  batchButton.disabled = false;
+  batchButtonHeavy.disabled = false;
+  batchMetrics.progress.textContent = "Concluido";
+}
+
+async function submitCard(payload, options) {
+  const { updateFocusTrace, announcePending } = options;
+
+  submitButton.disabled = true;
+  if (announcePending) {
     responseFields.status.textContent = "Enviando";
     responseFields.message.textContent = "Processando a solicitacao e aguardando o trace da API.";
     responseFields.brand.textContent = "--";
     responseFields.card.textContent = "--";
     responseFields.trace.textContent = "--";
+  }
 
-    const startedAt = performance.now();
+  const startedAt = performance.now();
 
-    try {
-      const response = await fetch("/api/cards", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
+  try {
+    const response = await fetch("/api/cards", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    });
 
-      const duration = Math.round(performance.now() - startedAt);
-      const responseBody = await readJsonSafely(response);
-      const traceId = response.headers.get("X-Trace-Id");
+    const duration = Math.round(performance.now() - startedAt);
+    const responseBody = await readJsonSafely(response);
+    const traceId = response.headers.get("X-Trace-Id");
 
+    if (updateFocusTrace && traceId) {
       state.activeTraceId = traceId;
-      responseFields.status.textContent = `${response.status}`;
-      responseFields.latency.textContent = `${duration} ms`;
-      responseFields.trace.textContent = traceId ?? "--";
-      activeTrace.textContent = traceId ?? "Trace nao informado";
-
-      if (response.ok) {
-        responseFields.brand.textContent = responseBody.brand ?? "--";
-        responseFields.card.textContent = responseBody.maskedCardNumber ?? "--";
-        responseFields.message.textContent = "Cartao validado, persistido e pronto para acompanhar na timeline.";
-      } else {
-        responseFields.brand.textContent = "--";
-        responseFields.card.textContent = "--";
-        responseFields.message.textContent = responseBody?.detail ?? "A API recusou a operacao.";
-      }
-
-      await refreshData();
-      renderTimeline();
-    } catch (error) {
-      console.error(error);
-      responseFields.status.textContent = "Falha";
-      responseFields.message.textContent = "Nao foi possivel falar com a API neste momento.";
-    } finally {
-      submitButton.disabled = false;
+      activeTrace.textContent = traceId;
     }
-  });
+
+    updateResponsePanel(response, responseBody, traceId, duration);
+
+    return {
+      ok: response.ok,
+      status: response.status,
+      traceId,
+      duration,
+      body: responseBody
+    };
+  } catch (error) {
+    console.error(error);
+    responseFields.status.textContent = "Falha";
+    responseFields.message.textContent = "Nao foi possivel falar com a API neste momento.";
+
+    return {
+      ok: false,
+      status: 0,
+      traceId: null,
+      duration: Math.round(performance.now() - startedAt),
+      body: { detail: "Falha de rede." }
+    };
+  } finally {
+    submitButton.disabled = false;
+  }
+}
+
+function updateResponsePanel(response, responseBody, traceId, duration) {
+  responseFields.status.textContent = response.status ? String(response.status) : "Falha";
+  responseFields.latency.textContent = `${duration} ms`;
+  responseFields.trace.textContent = traceId ?? "--";
+
+  if (response.ok) {
+    responseFields.brand.textContent = responseBody.brand ?? "--";
+    responseFields.card.textContent = responseBody.maskedCardNumber ?? "--";
+    responseFields.message.textContent = "Cartao validado, persistido e encaminhado para a esteira de eventos.";
+    return;
+  }
+
+  responseFields.brand.textContent = "--";
+  responseFields.card.textContent = "--";
+  responseFields.message.textContent = responseBody?.detail ?? "A API recusou a operacao.";
+}
+
+function appendBatchLogEntry(entry, result, current, total) {
+  const item = document.createElement("article");
+  item.className = "batch-log-item";
+
+  const expectedLabel = entry.expected === "valid" ? "esperado: valido" : "esperado: invalido";
+  const outcomeLabel = result?.ok ? "aceito" : "recusado";
+  const toneClass = result?.ok ? "pill-success" : "pill-error";
+
+  item.innerHTML = `
+    <div class="stack-meta">
+      <span class="pill ${toneClass}">${escapeHtml(outcomeLabel)}</span>
+      <span>${current}/${total}</span>
+      <span>${escapeHtml(expectedLabel)}</span>
+      <span>${result?.duration ?? "--"} ms</span>
+    </div>
+    <strong>${escapeHtml(maskCard(entry.cardNumber))}</strong>
+    <div class="stack-meta">
+      <span>${escapeHtml(entry.cardholderName)}</span>
+      <span>${result?.traceId ? `trace ${escapeHtml(shortTrace(result.traceId))}` : "sem trace"}</span>
+      <span>${result?.status ? `HTTP ${result.status}` : "falha de rede"}</span>
+    </div>
+  `;
+
+  batchLog.prepend(item);
+}
+
+function resetBatchView() {
+  batchMetrics.total.textContent = "0";
+  batchMetrics.success.textContent = "0";
+  batchMetrics.failure.textContent = "0";
+  batchMetrics.progress.textContent = "Parado";
+  batchBar.style.width = "0%";
+  batchLog.innerHTML = `<p class="empty-note">Nenhuma bateria em execucao. Use os botoes acima para disparar uma fila mista de cartoes.</p>`;
+}
+
+function renderBatchStats() {
+  const { total, success, failure, completed } = state.batchStats;
+  batchMetrics.total.textContent = String(total);
+  batchMetrics.success.textContent = String(success);
+  batchMetrics.failure.textContent = String(failure);
+
+  if (!state.batchRunning && completed === 0) {
+    batchMetrics.progress.textContent = "Parado";
+    batchBar.style.width = "0%";
+    return;
+  }
+
+  const percentage = total > 0 ? Math.round((completed / total) * 100) : 0;
+  batchMetrics.progress.textContent = `${completed}/${total}`;
+  batchBar.style.width = `${percentage}%`;
 }
 
 async function loadInitialData() {
@@ -128,8 +292,8 @@ async function loadInitialData() {
 async function refreshData() {
   const [summary, cards, events] = await Promise.all([
     fetchJson("/api/dashboard/summary"),
-    fetchJson("/api/dashboard/cards?take=6"),
-    fetchJson("/api/dashboard/events?take=18")
+    fetchJson("/api/dashboard/cards?take=8"),
+    fetchJson("/api/dashboard/events?take=24")
   ]);
 
   state.summary = summary;
@@ -151,7 +315,7 @@ async function connectHub() {
     .build();
 
   connection.on("monitoring-event", (monitoringEvent) => {
-    state.events = [monitoringEvent, ...state.events].slice(0, 24);
+    state.events = [monitoringEvent, ...state.events].slice(0, 30);
 
     if (!state.activeTraceId) {
       state.activeTraceId = monitoringEvent.traceId;
@@ -169,7 +333,7 @@ async function connectHub() {
   connection.on("summary-updated", (summary) => {
     state.summary = summary;
     renderSummary();
-    refreshCards().catch(console.error);
+    void refreshCards();
   });
 
   connection.onreconnecting(() => setHubStatus("Reconectando", "pill-warning"));
@@ -187,7 +351,7 @@ async function connectHub() {
 }
 
 async function refreshCards() {
-  state.cards = await fetchJson("/api/dashboard/cards?take=6");
+  state.cards = await fetchJson("/api/dashboard/cards?take=8");
   renderCards();
 }
 
@@ -196,6 +360,7 @@ function renderAll() {
   renderCards();
   renderEvents();
   renderTimeline();
+  renderBatchStats();
 }
 
 function renderSummary() {
@@ -211,7 +376,7 @@ function renderSummary() {
 
 function renderCards() {
   if (!state.cards || state.cards.length === 0) {
-    cardsList.innerHTML = `<p class="empty-note">Nenhum cartao persistido ainda. Rode uma validacao valida para ver a trilha completa.</p>`;
+    cardsList.innerHTML = `<p class="empty-note">Nenhum cartao persistido ainda. Rode uma chamada valida para ver a lista se mover.</p>`;
     return;
   }
 
@@ -233,7 +398,7 @@ function renderEvents() {
     return;
   }
 
-  eventsList.innerHTML = state.events.slice(0, 12).map((monitoringEvent) => `
+  eventsList.innerHTML = state.events.slice(0, 14).map((monitoringEvent) => `
     <article class="stack-item">
       <div class="stack-meta">
         <span class="pill ${severityClass(monitoringEvent.severity)}">${labelForStage(monitoringEvent.stage)}</span>
@@ -367,11 +532,24 @@ function shortTrace(traceId) {
   return traceId.length > 12 ? `${traceId.slice(0, 12)}...` : traceId;
 }
 
+function maskCard(cardNumber) {
+  const normalized = String(cardNumber).replaceAll(/\D/g, "");
+  if (normalized.length < 10) {
+    return normalized || "cartao sem formato";
+  }
+
+  return `${normalized.slice(0, 6)}${"*".repeat(Math.max(0, normalized.length - 10))}${normalized.slice(-4)}`;
+}
+
+function delay(ms) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
 function escapeHtml(value) {
   return String(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
+    .replaceAll("\"", "&quot;")
     .replaceAll("'", "&#39;");
 }

@@ -6,7 +6,7 @@
   <title>Credit Card Control Room</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/dashboard/dashboard.css">
 </head>
 <body>
@@ -14,23 +14,23 @@
     <header class="hero">
       <div class="hero-copy reveal reveal-1">
         <p class="eyebrow">Control Room</p>
-        <h1>Teste e monitore o fluxo inteiro do cartao em tempo quase real.</h1>
+        <h1>Monitore a esteira do cartao como uma sala de operacoes, nao como um CRUD com maquiagem.</h1>
         <p class="hero-text">
-          Valide o payload, acompanhe a trilha operacional e veja a publicacao e o consumo do evento
-          sem sair da mesma tela.
+          Teste chamadas individuais, dispare uma bateria mista de cartoes validos e invalidos
+          e acompanhe persistencia, publicacao e consumo com o mesmo pulso visual.
         </p>
       </div>
 
-      <div class="hero-status reveal reveal-2" aria-label="Resumo do ambiente">
-        <div class="status-row">
-          <span class="status-label">Hub</span>
+      <aside class="hero-rail reveal reveal-2" aria-label="Estado ao vivo do ambiente">
+        <div class="rail-row">
+          <span class="rail-label">Conexao do hub</span>
           <strong id="hub-status" class="pill pill-neutral">Conectando</strong>
         </div>
-        <div class="status-row">
-          <span class="status-label">Trace ativo</span>
-          <strong id="active-trace" class="trace-value">Aguardando primeira validacao</strong>
+        <div class="rail-row rail-row-trace">
+          <span class="rail-label">Trace em foco</span>
+          <strong id="active-trace" class="trace-value">Aguardando primeira operacao</strong>
         </div>
-        <div class="summary-grid" id="summary-grid" aria-live="polite">
+        <div class="summary-grid" aria-live="polite">
           <article>
             <span>Cadastrados</span>
             <strong id="metric-cards">0</strong>
@@ -48,20 +48,21 @@
             <strong id="metric-consumed">0</strong>
           </article>
         </div>
-      </div>
+      </aside>
     </header>
 
     <main class="dashboard-grid">
-      <section class="panel panel-form reveal reveal-2" aria-labelledby="form-title">
+      <section class="panel panel-control reveal reveal-2" aria-labelledby="single-flow-title">
         <div class="panel-head">
-          <p class="section-kicker">Operacao</p>
-          <h2 id="form-title">Rodar validacao ao vivo</h2>
-          <p>Use um cartao de exemplo ou monte seu proprio teste. A resposta e a timeline abaixo atualizam com o mesmo trace.</p>
+          <p class="section-kicker">Operacao manual</p>
+          <h2 id="single-flow-title">Rodar uma validacao com contexto completo</h2>
+          <p>Escolha um preset, refine o payload e acompanhe a resposta e a esteira com o mesmo trace.</p>
         </div>
 
         <div class="preset-strip" aria-label="Cartoes de exemplo">
           <button type="button" class="preset" data-card-number="4111111111111111" data-cardholder-name="Maria de Souza" data-birth-date="1990-05-20">VISA valida</button>
           <button type="button" class="preset" data-card-number="4111111111111" data-cardholder-name="Maria de Souza" data-birth-date="1990-05-20">VISA invalida</button>
+          <button type="button" class="preset" data-card-number="4012888888881881" data-cardholder-name="Marina Prado" data-birth-date="1988-11-02">VISA valida 2</button>
           <button type="button" class="preset" data-card-number="378282246310005" data-cardholder-name="Bianca Melo" data-birth-date="1985-07-15">AMEX valida</button>
           <button type="button" class="preset" data-card-number="6011111111111117" data-cardholder-name="Carlos Dias" data-birth-date="1992-09-03">Discover valida</button>
           <button type="button" class="preset" data-card-number="5105105105105106" data-cardholder-name="Livia Moura" data-birth-date="1994-12-28">MasterCard invalida</button>
@@ -83,15 +84,55 @@
 
           <div class="form-actions">
             <button id="submit-button" type="submit" class="primary-action">Validar agora</button>
-            <p id="form-hint" class="form-hint">A requisicao devolve o trace no header <code>X-Trace-Id</code> para correlacao visual.</p>
+            <p id="form-hint" class="form-hint">A API devolve <code>X-Trace-Id</code> para correlacao imediata no painel.</p>
           </div>
         </form>
       </section>
 
+      <section class="panel panel-batch reveal reveal-3" aria-labelledby="batch-title">
+        <div class="panel-head">
+          <p class="section-kicker">Ensaio de carga</p>
+          <h2 id="batch-title">Disparar uma bateria mista de cartoes</h2>
+          <p>Executa uma fila curta com cartoes validos e invalidos, em cadencia controlada, para provar comportamento sob volume.</p>
+        </div>
+
+        <div class="batch-console">
+          <div class="batch-stats" aria-live="polite">
+            <article>
+              <span>Total</span>
+              <strong id="batch-total">0</strong>
+            </article>
+            <article>
+              <span>Ok</span>
+              <strong id="batch-success">0</strong>
+            </article>
+            <article>
+              <span>Falhas</span>
+              <strong id="batch-failure">0</strong>
+            </article>
+            <article>
+              <span>Em curso</span>
+              <strong id="batch-progress">Parado</strong>
+            </article>
+          </div>
+
+          <div class="batch-actions">
+            <button id="batch-button" type="button" class="secondary-action">Rodar bateria</button>
+            <button id="batch-button-heavy" type="button" class="ghost-action">Rodar bateria intensa</button>
+          </div>
+
+          <div class="progress-shell" aria-hidden="true">
+            <div id="batch-bar" class="progress-bar"></div>
+          </div>
+
+          <div id="batch-log" class="batch-log" aria-live="polite"></div>
+        </div>
+      </section>
+
       <section class="panel panel-response reveal reveal-3" aria-labelledby="response-title">
         <div class="panel-head">
-          <p class="section-kicker">Resposta</p>
-          <h2 id="response-title">Resultado da ultima execucao</h2>
+          <p class="section-kicker">Ultima resposta</p>
+          <h2 id="response-title">Leitura rapida da chamada mais recente</h2>
         </div>
 
         <div class="response-hero">
@@ -125,11 +166,11 @@
         </dl>
       </section>
 
-      <section class="panel panel-timeline reveal reveal-3" aria-labelledby="timeline-title">
+      <section class="panel panel-timeline reveal reveal-4" aria-labelledby="timeline-title">
         <div class="panel-head">
-          <p class="section-kicker">Trilha operacional</p>
+          <p class="section-kicker">Esteira</p>
           <h2 id="timeline-title">Etapas do trace em foco</h2>
-          <p>Quando um trace estiver ativo, a esteira abaixo mostra em que ponto ele esta.</p>
+          <p>A trilha troca de estado conforme a API persiste, publica e o worker confirma consumo.</p>
         </div>
 
         <ol class="timeline" id="timeline">
@@ -141,7 +182,7 @@
           <li data-stage="event-consumed"><span>Evento consumido</span></li>
         </ol>
 
-        <p id="timeline-empty" class="empty-note">Nenhuma validacao executada ainda. Use um dos cartoes de exemplo para iniciar a trilha.</p>
+        <p id="timeline-empty" class="empty-note">Nenhum trace esta em foco ainda. Rode um teste manual ou a bateria mista para acender a trilha.</p>
       </section>
 
       <section class="panel panel-cards reveal reveal-4" aria-labelledby="cards-title">
@@ -152,10 +193,10 @@
         <div id="cards-list" class="stack-list" aria-live="polite"></div>
       </section>
 
-      <section class="panel panel-feed reveal reveal-4" aria-labelledby="feed-title">
+      <section class="panel panel-feed reveal reveal-5" aria-labelledby="feed-title">
         <div class="panel-head">
-          <p class="section-kicker">Eventos</p>
-          <h2 id="feed-title">Feed operacional recente</h2>
+          <p class="section-kicker">Telemetria operacional</p>
+          <h2 id="feed-title">Feed recente de eventos</h2>
         </div>
         <div id="events-list" class="stack-list" aria-live="polite"></div>
       </section>

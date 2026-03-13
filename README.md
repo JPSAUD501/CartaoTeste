@@ -177,6 +177,7 @@ Toda resposta da API inclui `X-Trace-Id`. O dashboard usa esse valor para correl
 ### O que o dashboard mostra
 
 - formulario para testar o `POST /api/cards`;
+- modo de bateria para disparar varios cartoes validos e invalidos em sequencia;
 - status HTTP e tempo da chamada;
 - bandeira e cartao mascarado;
 - timeline do trace em foco;
@@ -306,6 +307,18 @@ curl --request POST "http://localhost:8080/api/cards" \
    - cartao persistido;
    - feed de eventos;
    - consumo do evento.
+
+### Teste da bateria mista
+
+No dashboard:
+
+1. clique em `Rodar bateria` para uma execucao curta;
+2. clique em `Rodar bateria intensa` para um lote maior;
+3. acompanhe:
+   - progresso da fila;
+   - total de aceitos e recusados;
+   - log resumido por cartao;
+   - reflexo do volume no feed operacional e no resumo.
 
 ### Como parar
 
