@@ -25,12 +25,15 @@ services:
       context: .
       dockerfile: src/CreditCardVerifier.Consumer/Dockerfile
     environment:
+      ConnectionStrings__SqlServer: Server=sqlserver,1433;Database=CreditCardVerifierDb;User Id=sa;Password=Your_password123;TrustServerCertificate=True;Encrypt=False
       RabbitMq__Host: rabbitmq
       RabbitMq__Port: 5672
       RabbitMq__Username: guest
       RabbitMq__Password: guest
       RabbitMq__VirtualHost: /
     depends_on:
+      sqlserver:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
 

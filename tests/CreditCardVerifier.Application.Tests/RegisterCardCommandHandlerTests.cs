@@ -3,6 +3,7 @@ using CreditCardVerifier.Application.Abstractions.Persistence;
 using CreditCardVerifier.Application.Contracts;
 using CreditCardVerifier.Application.Features.Cards.RegisterCard;
 using CreditCardVerifier.Domain.Cards;
+using CreditCardVerifier.Domain.Monitoring;
 using FluentAssertions;
 
 namespace CreditCardVerifier.Application.Tests;
@@ -15,17 +16,21 @@ public sealed class RegisterCardCommandHandlerTests
     public async Task HandleShouldPersistAndPublishWhenCardIsValid()
     {
         var repository = new InMemoryCardRegistrationRepository();
+        var monitoringRecorder = new SpyMonitoringEventRecorder();
         var publisher = new SpyIntegrationEventPublisher();
-        var handler = new RegisterCardCommandHandler(repository, publisher, new FakeTimeProvider(FixedNow));
+        var handler = new RegisterCardCommandHandler(repository, monitoringRecorder, publisher, new FakeTimeProvider(FixedNow));
 
         var result = await handler.Handle(
-            new RegisterCardCommand("4111111111111111", "Maria de Souza", new DateOnly(1990, 5, 20)),
+            new RegisterCardCommand("4111111111111111", "Maria de Souza", new DateOnly(1990, 5, 20), "trace-123"),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeTrue();
         repository.SaveChangesCallCount.Should().Be(1);
         repository.RegisteredCards.Should().ContainSingle();
         repository.RegisteredCards.Single().MaskedCardNumber.Should().Be("411111******1111");
+        monitoringRecorder.QueuedEvents.Should().HaveCount(2);
+        monitoringRecorder.QueuedEvents.Select(monitoringEvent => monitoringEvent.Stage)
+            .Should().Contain([MonitoringStage.CardPersisted, MonitoringStage.EventPublished]);
         publisher.PublishedMessages.Should().ContainSingle()
             .Which.Should().BeOfType<CardRegisteredIntegrationEvent>();
     }
@@ -34,17 +39,19 @@ public sealed class RegisterCardCommandHandlerTests
     public async Task HandleShouldNotPersistOrPublishWhenCardIsInvalid()
     {
         var repository = new InMemoryCardRegistrationRepository();
+        var monitoringRecorder = new SpyMonitoringEventRecorder();
         var publisher = new SpyIntegrationEventPublisher();
-        var handler = new RegisterCardCommandHandler(repository, publisher, new FakeTimeProvider(FixedNow));
+        var handler = new RegisterCardCommandHandler(repository, monitoringRecorder, publisher, new FakeTimeProvider(FixedNow));
 
         var result = await handler.Handle(
-            new RegisterCardCommand("9111111111111111", "Maria de Souza", new DateOnly(1990, 5, 20)),
+            new RegisterCardCommand("9111111111111111", "Maria de Souza", new DateOnly(1990, 5, 20), "trace-456"),
             CancellationToken.None);
 
         result.IsSuccess.Should().BeFalse();
         result.Error!.Code.Should().Be("card.unsupported_brand");
         repository.RegisteredCards.Should().BeEmpty();
         repository.SaveChangesCallCount.Should().Be(0);
+        monitoringRecorder.QueuedEvents.Should().BeEmpty();
         publisher.PublishedMessages.Should().BeEmpty();
     }
 
@@ -78,6 +85,24 @@ public sealed class RegisterCardCommandHandlerTests
             where TMessage : class
         {
             PublishedMessages.Add(message);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class SpyMonitoringEventRecorder : IMonitoringEventRecorder
+    {
+        public List<MonitoringEvent> QueuedEvents { get; } = [];
+        public List<MonitoringEvent> RecordedEvents { get; } = [];
+
+        public Task QueueAsync(MonitoringEvent monitoringEvent, CancellationToken cancellationToken)
+        {
+            QueuedEvents.Add(monitoringEvent);
+            return Task.CompletedTask;
+        }
+
+        public Task RecordAsync(MonitoringEvent monitoringEvent, CancellationToken cancellationToken)
+        {
+            RecordedEvents.Add(monitoringEvent);
             return Task.CompletedTask;
         }
     }

@@ -1,5 +1,7 @@
 using CreditCardVerifier.Api.Contracts;
+using CreditCardVerifier.Application.Abstractions.Persistence;
 using CreditCardVerifier.Application.Features.Cards.RegisterCard;
+using CreditCardVerifier.Domain.Monitoring;
 using MediatR;
 using Microsoft.AspNetCore.Mvc;
 
@@ -9,11 +11,18 @@ namespace CreditCardVerifier.Api.Controllers;
 [Route("api/cards")]
 public sealed class CardsController : ControllerBase
 {
+    private readonly IMonitoringEventRecorder _monitoringEventRecorder;
     private readonly ISender _sender;
+    private readonly TimeProvider _timeProvider;
 
-    public CardsController(ISender sender)
+    public CardsController(
+        ISender sender,
+        IMonitoringEventRecorder monitoringEventRecorder,
+        TimeProvider timeProvider)
     {
         _sender = sender;
+        _monitoringEventRecorder = monitoringEventRecorder;
+        _timeProvider = timeProvider;
     }
 
     [HttpPost]
@@ -25,11 +34,21 @@ public sealed class CardsController : ControllerBase
         CancellationToken cancellationToken)
     {
         var result = await _sender.Send(
-            new RegisterCardCommand(request.CardNumber, request.CardholderName, request.BirthDate),
+            new RegisterCardCommand(request.CardNumber, request.CardholderName, request.BirthDate, HttpContext.TraceIdentifier),
             cancellationToken);
 
         if (!result.IsSuccess)
         {
+            await _monitoringEventRecorder.RecordAsync(
+                MonitoringEvent.Create(
+                    HttpContext.TraceIdentifier,
+                    "Api",
+                    MonitoringStage.BusinessRejected,
+                    MonitoringSeverity.Warning,
+                    result.Error!.Message,
+                    _timeProvider.GetUtcNow().UtcDateTime),
+                cancellationToken);
+
             var problemDetails = new ProblemDetails
             {
                 Title = "Cartao invalido.",

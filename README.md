@@ -1,10 +1,8 @@
 # Credit Card Verifier
 
-API REST em `.NET 8` para validar cartoes de credito, identificar bandeira, aplicar algoritmo de Luhn, persistir o cadastro no `SQL Server` e publicar um evento no `RabbitMQ` com `MassTransit`.
+API REST em `.NET 8` para validar cartoes de credito, identificar bandeira, aplicar o algoritmo de Luhn, persistir o cadastro no `SQL Server`, publicar evento no `RabbitMQ` com `MassTransit` e expor um dashboard visual de teste e monitoramento em tempo quase real.
 
-Este projeto foi construído para atender o desafio tecnico com foco em qualidade de implementacao, clareza arquitetural, testabilidade e consistencia operacional.
-
-## Objetivo da solucao
+## Objetivo
 
 O endpoint principal recebe:
 
@@ -19,13 +17,15 @@ O fluxo executa:
 3. identificacao da bandeira por prefixo e comprimento;
 4. validacao pelo algoritmo de Luhn;
 5. persistencia do cadastro em banco relacional;
-6. emissao de evento de integracao apos sucesso.
+6. publicacao do evento de integracao com outbox;
+7. registro de eventos operacionais para o dashboard;
+8. consumo do evento por um worker separado.
 
 ## Decisoes tecnicas
 
-### 1. Arquitetura em Vertical Slice
+### Arquitetura
 
-A solucao foi separada em:
+Projetos da solution:
 
 - `CreditCardVerifier.Api`
 - `CreditCardVerifier.Application`
@@ -33,24 +33,26 @@ A solucao foi separada em:
 - `CreditCardVerifier.Infrastructure`
 - `CreditCardVerifier.Consumer`
 
-Essa escolha entrega separacao clara de responsabilidades sem adicionar o excesso de camadas e boilerplate de uma Clean Architecture mais pesada para um desafio desse porte.
+Essa divisao mantem separacao clara de responsabilidades sem inflar o desafio com camadas artificiais.
 
-### 2. MediatR para o caso de uso principal
+### MediatR e FluentValidation
 
-O cadastro do cartao foi implementado como `RegisterCardCommand`, o que deixa o fluxo explicito, coeso e facil de testar.
+- `MediatR` organiza o caso de uso principal como `RegisterCardCommand`.
+- `FluentValidation` centraliza validacao de entrada no pipeline da aplicacao.
 
-### 3. FluentValidation para validacao de entrada
+Isso evita controller anemica e deixa o fluxo explicito e testavel.
 
-As regras de payload ficaram centralizadas em validator dedicado e executadas no pipeline de aplicacao, evitando validacao espalhada em controller e handler.
+### Regra de cartao implementada manualmente
 
-### 4. Regra de cartao implementada manualmente
+A deteccao da bandeira e o algoritmo de Luhn foram implementados sem bibliotecas de terceiros, conforme o enunciado.
 
-A identificacao da bandeira e o algoritmo de Luhn foram implementados sem bibliotecas de terceiros, conforme o enunciado.
+### Persistencia sem armazenar o PAN completo
 
-### 5. Persistencia sem armazenar o PAN completo
+Mesmo nao sendo exigido explicitamente, a aplicacao nao persiste o numero completo do cartao.
 
-Mesmo o desafio nao exigindo explicitamente esse cuidado, a solucao nao persiste o numero completo do cartao. Sao armazenados:
+Campos armazenados em `RegisteredCards`:
 
+- `Id`
 - `Brand`
 - `Bin`
 - `Last4`
@@ -59,24 +61,42 @@ Mesmo o desafio nao exigindo explicitamente esse cuidado, a solucao nao persiste
 - `BirthDate`
 - `CreatedAtUtc`
 
-Isso demonstra maturidade tecnica e reduz risco desnecessario de exposicao de dado sensivel.
+Isso reduz exposicao desnecessaria de dado sensivel e demonstra maturidade tecnica.
 
-### 6. Outbox para consistencia entre banco e evento
+### Outbox para consistencia
 
-Foi usado `MassTransit` com `Entity Framework Outbox` para evitar cenarios inconsistentes como:
+Foi usado `MassTransit` com `Entity Framework Outbox` para garantir consistencia entre banco e evento publicado, evitando os cenarios classicos de:
 
 - gravar no banco e falhar ao publicar;
-- publicar a mensagem e falhar antes de persistir.
+- publicar e falhar antes de persistir.
 
-### 7. Testes por camada
+### Dashboard operacional dentro da API
 
-Os testes foram separados em:
+O dashboard foi implementado no mesmo projeto da API, sem app frontend separada e sem pipeline `npm`.
 
-- dominio: regra pura de cartao;
-- aplicacao: handler e validator;
-- integracao: endpoint HTTP, persistencia e consumo de evento.
+Motivos:
 
-Essa divisao dá cobertura real sem depender apenas de teste de ponta a ponta.
+- facilita execucao da entrega;
+- reduz moving parts;
+- melhora a demonstracao tecnica;
+- mantem o foco no desafio.
+
+### Monitoramento persistido + SignalR
+
+Para a UI nao depender de parsing de logs, a solucao persiste eventos operacionais em `MonitoringEvents`.
+
+Estagios registrados:
+
+- `request-received`
+- `payload-rejected`
+- `business-rejected`
+- `card-persisted`
+- `event-published`
+- `event-consumed`
+
+A API carrega o estado inicial do dashboard por endpoints REST e retransmite novos eventos via `SignalR` a partir de um `BackgroundService` que observa o banco em baixa latencia.
+
+Essa abordagem funciona bem com API e consumer separados e deixa o fluxo observavel sem backplane adicional.
 
 ## Estrutura do repositorio
 
@@ -104,7 +124,7 @@ Todos os tipos acima passam pela validacao de Luhn.
 
 ## Contrato da API
 
-### Endpoint
+### Endpoint principal
 
 `POST /api/cards`
 
@@ -120,139 +140,49 @@ Todos os tipos acima passam pela validacao de Luhn.
 
 ### Resposta de sucesso
 
-Status: `201 Created`
+Status `201 Created`
 
 ```json
 {
   "id": "48dbcdd5-af46-48ab-8c4f-151701f7df39",
   "brand": "VISA",
   "maskedCardNumber": "411111******1111",
-  "createdAtUtc": "2026-03-13T17:35:55.8476271Z"
+  "createdAtUtc": "2026-03-13T17:35:55Z"
 }
 ```
 
 ### Respostas de erro
 
 - `400 Bad Request`: payload invalido
-- `422 Unprocessable Entity`: cartao com falha de regra de negocio
+- `422 Unprocessable Entity`: cartao invalido nas regras de negocio
 
-## Como rodar com Docker
+### Header de correlacao
 
-### Pre-requisitos
+Toda resposta da API inclui `X-Trace-Id`. O dashboard usa esse valor para correlacionar a timeline da requisicao com os eventos persistidos.
 
-- Docker com suporte a `docker compose`
+## Contrato do dashboard
 
-### Subida da stack
+### Interface visual
 
-Na raiz do repositorio:
-
-```bash
-docker compose up --build
-```
-
-Para subir em background:
-
-```bash
-docker compose up --build -d
-```
-
-### O que sera iniciado
-
-O `docker-compose.yml` sobe:
-
-- `api`
-- `consumer`
-- `sqlserver`
-- `rabbitmq`
-
-### Portas
-
-- API: `http://localhost:8080`
+- Dashboard: `http://localhost:8080/dashboard`
 - Swagger: `http://localhost:8080/swagger`
-- RabbitMQ Management: `http://localhost:15672`
-- SQL Server: `localhost,1433`
 
-Credenciais padrao do RabbitMQ:
+### Endpoints de monitoramento
 
-- usuario: `guest`
-- senha: `guest`
+- `GET /api/dashboard/summary`
+- `GET /api/dashboard/cards?take=N`
+- `GET /api/dashboard/events?take=N`
+- Hub SignalR: `/hubs/monitoring`
 
-Credenciais padrao do SQL Server:
+### O que o dashboard mostra
 
-- usuario: `sa`
-- senha: `Your_password123`
-
-### Como verificar se a stack subiu corretamente
-
-```bash
-docker compose ps
-```
-
-O esperado e ver:
-
-- `sqlserver` saudável
-- `rabbitmq` saudável
-- `api` em execucao
-- `consumer` em execucao
-
-### Teste manual da API apos subir
-
-```bash
-curl --request POST "http://localhost:8080/api/cards" \
-  --header "Content-Type: application/json" \
-  --data "{\"cardNumber\":\"4111111111111111\",\"cardholderName\":\"Maria de Souza\",\"birthDate\":\"1990-05-20\"}"
-```
-
-### Como parar a stack
-
-```bash
-docker compose down
-```
-
-Para remover tambem os volumes:
-
-```bash
-docker compose down -v
-```
-
-## Como rodar localmente sem Docker
-
-Se preferir rodar os processos manualmente:
-
-1. Suba um `SQL Server`.
-2. Suba um `RabbitMQ`.
-3. Ajuste as configuracoes em:
-   - `src/CreditCardVerifier.Api/appsettings.json`
-   - `src/CreditCardVerifier.Consumer/appsettings.json`
-4. Execute:
-
-```bash
-dotnet restore
-dotnet test
-dotnet run --project src/CreditCardVerifier.Api
-dotnet run --project src/CreditCardVerifier.Consumer
-```
-
-## Banco de dados
-
-Tabela principal: `RegisteredCards`
-
-Campos persistidos:
-
-- `Id`
-- `Brand`
-- `Bin`
-- `Last4`
-- `Length`
-- `CardholderName`
-- `BirthDate`
-- `CreatedAtUtc`
-
-As migrations ficam em:
-
-- `src/CreditCardVerifier.Infrastructure/Persistence/Migrations`
-
-A API aplica migration automaticamente ao subir.
+- formulario para testar o `POST /api/cards`;
+- status HTTP e tempo da chamada;
+- bandeira e cartao mascarado;
+- timeline do trace em foco;
+- ultimos cartoes persistidos;
+- feed dos eventos operacionais recentes;
+- status de conexao do hub em tempo real.
 
 ## Evento publicado
 
@@ -262,10 +192,148 @@ Quando o cadastro e bem-sucedido, a aplicacao publica `CardRegisteredIntegration
 - `Brand`
 - `Bin`
 - `Last4`
+- `MaskedCardNumber`
 - `CardholderName`
+- `TraceId`
 - `OccurredAtUtc`
 
-O `consumer` da solucao consome esse evento e registra o processamento em log.
+O `consumer` consome esse evento, registra em log e persiste o estagio `event-consumed` em `MonitoringEvents`.
+
+## Banco de dados
+
+Tabelas principais:
+
+- `RegisteredCards`
+- `MonitoringEvents`
+- tabelas do outbox/inbox do `MassTransit`
+
+Migrations:
+
+- `src/CreditCardVerifier.Infrastructure/Persistence/Migrations`
+
+A API e o consumer aplicam migrations automaticamente na subida.
+
+## Como rodar com Docker
+
+### Pre-requisitos
+
+- Docker com suporte a `docker compose`
+- WSL com Docker funcional, se voce preferir rodar por Linux
+
+### Subida da stack
+
+Na raiz do repositorio:
+
+```bash
+docker compose up --build
+```
+
+Em background:
+
+```bash
+docker compose up --build -d
+```
+
+Via WSL:
+
+```bash
+wsl bash -lc "cd /mnt/c/Users/joao.cardoso/GitHub/TesteSEB && docker compose up --build"
+```
+
+### O que sobe
+
+O `docker-compose.yml` inicia:
+
+- `api`
+- `consumer`
+- `sqlserver`
+- `rabbitmq`
+
+### Portas
+
+- API: `http://localhost:8080`
+- Dashboard: `http://localhost:8080/dashboard`
+- Swagger: `http://localhost:8080/swagger`
+- RabbitMQ Management: `http://localhost:15672`
+- SQL Server: `localhost,1433`
+
+### Credenciais padrao
+
+RabbitMQ:
+
+- usuario: `guest`
+- senha: `guest`
+
+SQL Server:
+
+- usuario: `sa`
+- senha: `Your_password123`
+
+### Como verificar a stack
+
+```bash
+docker compose ps
+docker compose logs api
+docker compose logs consumer
+docker compose logs sqlserver
+docker compose logs rabbitmq
+```
+
+Estado esperado:
+
+- `sqlserver` healthy
+- `rabbitmq` healthy
+- `api` running
+- `consumer` running
+
+### Teste manual da API
+
+```bash
+curl --request POST "http://localhost:8080/api/cards" \
+  --header "Content-Type: application/json" \
+  --data "{\"cardNumber\":\"4111111111111111\",\"cardholderName\":\"Maria de Souza\",\"birthDate\":\"1990-05-20\"}"
+```
+
+### Teste manual do dashboard
+
+1. Abra `http://localhost:8080/dashboard`.
+2. Clique em um dos cartoes de exemplo.
+3. Execute `Validar agora`.
+4. Confira:
+   - status HTTP;
+   - trace ativo;
+   - timeline da operacao;
+   - cartao persistido;
+   - feed de eventos;
+   - consumo do evento.
+
+### Como parar
+
+```bash
+docker compose down
+```
+
+Para remover volumes:
+
+```bash
+docker compose down -v
+```
+
+## Como rodar localmente sem Docker
+
+Se preferir rodar manualmente:
+
+1. suba um `SQL Server`;
+2. suba um `RabbitMQ`;
+3. ajuste as configuracoes da API e do consumer;
+4. execute:
+
+```bash
+dotnet restore
+dotnet test
+dotnet run --project src/CreditCardVerifier.Api
+dotnet run --project src/CreditCardVerifier.Consumer
+```
 
 ## Testes automatizados
 
@@ -277,25 +345,30 @@ dotnet test
 
 ### Cobertura principal
 
-- Cartoes exigidos no enunciado.
-- Casos de borda de formato, bandeira, comprimento e checksum.
-- Garantia de que handler so persiste e publica em caso de sucesso.
-- Teste do endpoint com respostas `201`, `400` e `422`.
+- cartoes exigidos no enunciado;
+- casos de borda de formato, bandeira, comprimento e checksum;
+- garantia de que o handler so persiste e publica em caso de sucesso;
+- respostas `201`, `400` e `422` do endpoint principal;
+- endpoints do dashboard;
+- persistencia dos eventos operacionais;
+- estagio `event-consumed` no ambiente de integracao.
 
-## Validacao final realizada
+## Validacao final executada
 
 Validacoes executadas nesta entrega:
 
 - `dotnet build CreditCardVerifier.sln`
 - `dotnet test CreditCardVerifier.sln`
-- subida via `docker compose` em WSL
+- migration `AddDashboardMonitoring`
+- subida via `docker compose` no WSL
 - chamada real ao endpoint retornando `201`
 - confirmacao de registro no `SQL Server`
 - confirmacao de consumo do evento no `consumer`
+- validacao visual do dashboard em `/dashboard`
 
 ## Troubleshooting
 
-### API nao responde apos `docker compose up`
+### API nao responde apos o compose
 
 Verifique:
 
@@ -306,22 +379,30 @@ docker compose logs sqlserver
 docker compose logs rabbitmq
 ```
 
-### Consumer nao consome de imediato
+### Consumer nao consome na primeira tentativa
 
-Pode haver uma tentativa inicial de conexao antes do RabbitMQ ficar pronto. A reconexao ocorre automaticamente e o barramento sobe em seguida.
+Pode acontecer uma tentativa inicial antes do RabbitMQ ficar pronto. A reconexao do barramento ocorre automaticamente.
+
+### Dashboard abre vazio
+
+Isso e esperado em uma stack nova. Rode uma validacao valida ou invalida para popular a timeline e o feed.
 
 ### Porta ocupada
 
-Se `8080`, `1433`, `5672` ou `15672` estiverem ocupadas, ajuste o mapeamento no [docker-compose.yml](C:/Users/joao.cardoso/GitHub/TesteSEB/docker-compose.yml).
+Se `8080`, `1433`, `5672` ou `15672` estiverem ocupadas, ajuste o mapeamento em [docker-compose.yml](C:/Users/joao.cardoso/GitHub/TesteSEB/docker-compose.yml).
 
 ## Arquivos importantes
 
 - [Program.cs](C:/Users/joao.cardoso/GitHub/TesteSEB/src/CreditCardVerifier.Api/Program.cs)
+- [CardsController.cs](C:/Users/joao.cardoso/GitHub/TesteSEB/src/CreditCardVerifier.Api/Controllers/CardsController.cs)
+- [DashboardController.cs](C:/Users/joao.cardoso/GitHub/TesteSEB/src/CreditCardVerifier.Api/Controllers/DashboardController.cs)
+- [MonitoringBroadcastService.cs](C:/Users/joao.cardoso/GitHub/TesteSEB/src/CreditCardVerifier.Api/Dashboard/MonitoringBroadcastService.cs)
 - [RegisterCardCommandHandler.cs](C:/Users/joao.cardoso/GitHub/TesteSEB/src/CreditCardVerifier.Application/Features/Cards/RegisterCard/RegisterCardCommandHandler.cs)
 - [CreditCardNumberValidator.cs](C:/Users/joao.cardoso/GitHub/TesteSEB/src/CreditCardVerifier.Domain/Cards/CreditCardNumberValidator.cs)
+- [MonitoringEvent.cs](C:/Users/joao.cardoso/GitHub/TesteSEB/src/CreditCardVerifier.Domain/Monitoring/MonitoringEvent.cs)
 - [DependencyInjection.cs](C:/Users/joao.cardoso/GitHub/TesteSEB/src/CreditCardVerifier.Infrastructure/DependencyInjection.cs)
 - [docker-compose.yml](C:/Users/joao.cardoso/GitHub/TesteSEB/docker-compose.yml)
 
 ## Documentacao complementar
 
-O detalhamento expandido da arquitetura, fluxo, mensageria e troubleshooting continua em [DOCUMENTACAO_COMPLETA.md](C:/Users/joao.cardoso/GitHub/TesteSEB/DOCUMENTACAO_COMPLETA.md).
+O detalhamento expandido da arquitetura, do fluxo de validacao, da mensageria e do troubleshooting continua em [DOCUMENTACAO_COMPLETA.md](C:/Users/joao.cardoso/GitHub/TesteSEB/DOCUMENTACAO_COMPLETA.md).

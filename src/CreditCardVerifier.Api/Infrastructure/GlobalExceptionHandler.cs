@@ -1,4 +1,6 @@
 using FluentValidation;
+using CreditCardVerifier.Application.Abstractions.Persistence;
+using CreditCardVerifier.Domain.Monitoring;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 
@@ -32,6 +34,20 @@ public sealed partial class GlobalExceptionHandler : IExceptionHandler
                 Title = "Dados da requisicao invalidos.",
                 Detail = "Revise os campos informados e tente novamente."
             };
+            var errorSummary = string.Join(
+                "; ",
+                validationException.Errors.Select(error => $"{error.PropertyName}: {error.ErrorMessage}"));
+            var monitoringEventRecorder = httpContext.RequestServices.GetRequiredService<IMonitoringEventRecorder>();
+            var timeProvider = httpContext.RequestServices.GetRequiredService<TimeProvider>();
+            await monitoringEventRecorder.RecordAsync(
+                MonitoringEvent.Create(
+                    httpContext.TraceIdentifier,
+                    "Api",
+                    MonitoringStage.PayloadRejected,
+                    MonitoringSeverity.Warning,
+                    $"Payload rejeitado pelas validacoes da aplicacao. {errorSummary}",
+                    timeProvider.GetUtcNow().UtcDateTime),
+                cancellationToken);
 
             httpContext.Response.StatusCode = StatusCodes.Status400BadRequest;
             await httpContext.Response.WriteAsJsonAsync(problemDetails, cancellationToken);

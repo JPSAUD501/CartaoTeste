@@ -2,6 +2,7 @@ using CreditCardVerifier.Api;
 using CreditCardVerifier.Application.Abstractions.Messaging;
 using CreditCardVerifier.Infrastructure.Messaging;
 using CreditCardVerifier.Infrastructure.Persistence;
+using CreditCardVerifier.Domain.Monitoring;
 using MassTransit;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -52,6 +53,16 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>, 
         var dbContext = scope.ServiceProvider.GetRequiredService<CardRegistrationDbContext>();
         await dbContext.Database.EnsureDeletedAsync();
         await dbContext.Database.EnsureCreatedAsync();
+    }
+
+    public async Task<List<MonitoringEvent>> GetMonitoringEventsAsync()
+    {
+        using var scope = Services.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<CardRegistrationDbContext>();
+        return await dbContext.MonitoringEvents
+            .AsNoTracking()
+            .OrderBy(monitoringEvent => monitoringEvent.Id)
+            .ToListAsync();
     }
 
     private void ReplaceDbContext(IServiceCollection services)

@@ -8,6 +8,7 @@ COPY ["global.json", "."]
 COPY ["src/CreditCardVerifier.Consumer/CreditCardVerifier.Consumer.csproj", "src/CreditCardVerifier.Consumer/"]
 COPY ["src/CreditCardVerifier.Application/CreditCardVerifier.Application.csproj", "src/CreditCardVerifier.Application/"]
 COPY ["src/CreditCardVerifier.Domain/CreditCardVerifier.Domain.csproj", "src/CreditCardVerifier.Domain/"]
+COPY ["src/CreditCardVerifier.Infrastructure/CreditCardVerifier.Infrastructure.csproj", "src/CreditCardVerifier.Infrastructure/"]
 
 RUN dotnet restore "src/CreditCardVerifier.Consumer/CreditCardVerifier.Consumer.csproj"
 

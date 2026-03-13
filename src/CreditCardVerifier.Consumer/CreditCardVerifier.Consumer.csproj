@@ -11,5 +11,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\CreditCardVerifier.Application\CreditCardVerifier.Application.csproj" />
+    <ProjectReference Include="..\CreditCardVerifier.Infrastructure\CreditCardVerifier.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

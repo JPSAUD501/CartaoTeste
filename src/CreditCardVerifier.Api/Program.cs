@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using CreditCardVerifier.Api.Dashboard;
 using CreditCardVerifier.Api.Infrastructure;
 using CreditCardVerifier.Application.Common;
 using CreditCardVerifier.Infrastructure;
@@ -12,6 +13,10 @@ builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 builder.Services.AddProblemDetails();
 
 builder.Services.AddControllers()
+    .AddMvcOptions(options =>
+    {
+        options.Filters.Add<InvalidModelStateMonitoringFilter>();
+    })
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
@@ -19,17 +24,7 @@ builder.Services.AddControllers()
 
 builder.Services.Configure<ApiBehaviorOptions>(options =>
 {
-    options.InvalidModelStateResponseFactory = context =>
-    {
-        var problemDetails = new ValidationProblemDetails(context.ModelState)
-        {
-            Status = StatusCodes.Status400BadRequest,
-            Title = "Dados da requisicao invalidos.",
-            Detail = "Revise os campos informados e tente novamente."
-        };
-
-        return new BadRequestObjectResult(problemDetails);
-    };
+    options.SuppressModelStateInvalidFilter = true;
 });
 
 builder.Services.AddEndpointsApiExplorer();
@@ -45,14 +40,30 @@ builder.Services.AddSwaggerGen(options =>
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddSignalR();
+builder.Services.AddScoped<DashboardDataService>();
+builder.Services.AddTransient<CardRequestMonitoringMiddleware>();
+builder.Services.AddSingleton<InvalidModelStateMonitoringFilter>();
+builder.Services.AddHostedService<MonitoringBroadcastService>();
 
 var app = builder.Build();
 
 app.UseExceptionHandler();
+app.UseStaticFiles();
+app.UseMiddleware<CardRequestMonitoringMiddleware>();
 app.UseSwagger();
 app.UseSwaggerUI();
 
 app.MapControllers();
+app.MapHub<MonitoringHub>("/hubs/monitoring");
+app.MapGet(
+    "/dashboard",
+    async context =>
+    {
+        var filePath = Path.Combine(context.RequestServices.GetRequiredService<IWebHostEnvironment>().WebRootPath, "dashboard", "index.html");
+        context.Response.ContentType = "text/html; charset=utf-8";
+        await context.Response.SendFileAsync(filePath);
+    });
 
 await app.Services.ApplyMigrationsAsync(app.Lifetime.ApplicationStopping);
 await app.RunAsync();

@@ -1,9 +1,12 @@
 using CreditCardVerifier.Consumer.Consumers;
+using CreditCardVerifier.Infrastructure;
+using CreditCardVerifier.Infrastructure.Persistence;
 using MassTransit;
 using Microsoft.Extensions.Hosting;
 
 var builder = Host.CreateApplicationBuilder(args);
 
+builder.Services.AddPersistence(builder.Configuration);
 builder.Services.AddMassTransit(configurationurator =>
 {
     configurationurator.SetKebabCaseEndpointNameFormatter();
@@ -29,4 +32,6 @@ builder.Services.AddMassTransit(configurationurator =>
     });
 });
 
-await builder.Build().RunAsync();
+using var host = builder.Build();
+await host.Services.ApplyMigrationsAsync(host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping);
+await host.RunAsync();

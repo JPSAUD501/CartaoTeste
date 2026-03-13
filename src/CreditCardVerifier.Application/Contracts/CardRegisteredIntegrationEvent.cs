@@ -5,5 +5,7 @@ public sealed record CardRegisteredIntegrationEvent(
     string Brand,
     string Bin,
     string Last4,
+    string MaskedCardNumber,
     string CardholderName,
+    string TraceId,
     DateTime OccurredAtUtc);

@@ -1,4 +1,6 @@
 using CreditCardVerifier.Application.Contracts;
+using CreditCardVerifier.Application.Abstractions.Persistence;
+using CreditCardVerifier.Domain.Monitoring;
 using MassTransit;
 
 namespace CreditCardVerifier.Consumer.Consumers;
@@ -6,13 +8,20 @@ namespace CreditCardVerifier.Consumer.Consumers;
 public sealed partial class CardRegisteredIntegrationEventConsumer : IConsumer<CardRegisteredIntegrationEvent>
 {
     private readonly ILogger<CardRegisteredIntegrationEventConsumer> _logger;
+    private readonly IMonitoringEventRecorder _monitoringEventRecorder;
+    private readonly TimeProvider _timeProvider;
 
-    public CardRegisteredIntegrationEventConsumer(ILogger<CardRegisteredIntegrationEventConsumer> logger)
+    public CardRegisteredIntegrationEventConsumer(
+        ILogger<CardRegisteredIntegrationEventConsumer> logger,
+        IMonitoringEventRecorder monitoringEventRecorder,
+        TimeProvider timeProvider)
     {
         _logger = logger;
+        _monitoringEventRecorder = monitoringEventRecorder;
+        _timeProvider = timeProvider;
     }
 
-    public Task Consume(ConsumeContext<CardRegisteredIntegrationEvent> context)
+    public async Task Consume(ConsumeContext<CardRegisteredIntegrationEvent> context)
     {
         LogMessages.CardRegisteredIntegrationEventConsumed(
             _logger,
@@ -21,7 +30,18 @@ public sealed partial class CardRegisteredIntegrationEventConsumer : IConsumer<C
             context.Message.Bin,
             context.Message.Last4);
 
-        return Task.CompletedTask;
+        await _monitoringEventRecorder.RecordAsync(
+            MonitoringEvent.Create(
+                context.Message.TraceId,
+                "Consumer",
+                MonitoringStage.EventConsumed,
+                MonitoringSeverity.Info,
+                "Evento de cadastro consumido pelo worker de monitoramento.",
+                _timeProvider.GetUtcNow().UtcDateTime,
+                context.Message.CardId,
+                context.Message.Brand,
+                context.Message.MaskedCardNumber),
+            context.CancellationToken);
     }
 
     private static partial class LogMessages

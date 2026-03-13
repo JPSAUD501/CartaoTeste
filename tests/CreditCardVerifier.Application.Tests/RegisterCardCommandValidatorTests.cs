@@ -11,7 +11,7 @@ public sealed class RegisterCardCommandValidatorTests
     public async Task ValidateShouldFailWhenBirthDateIsInTheFuture()
     {
         var validator = new RegisterCardCommandValidator(new FakeTimeProvider(FixedNow));
-        var command = new RegisterCardCommand("4111111111111111", "Maria de Souza", new DateOnly(2026, 3, 14));
+        var command = new RegisterCardCommand("4111111111111111", "Maria de Souza", new DateOnly(2026, 3, 14), "trace-validator-1");
 
         var result = await validator.ValidateAsync(command);
 
@@ -23,7 +23,7 @@ public sealed class RegisterCardCommandValidatorTests
     public async Task ValidateShouldFailWhenCardNumberContainsUnsupportedCharacters()
     {
         var validator = new RegisterCardCommandValidator(new FakeTimeProvider(FixedNow));
-        var command = new RegisterCardCommand("4111a11111111111", "Maria de Souza", new DateOnly(1990, 5, 20));
+        var command = new RegisterCardCommand("4111a11111111111", "Maria de Souza", new DateOnly(1990, 5, 20), "trace-validator-2");
 
         var result = await validator.ValidateAsync(command);
 
