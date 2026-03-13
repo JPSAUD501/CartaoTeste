@@ -1,0 +1,11 @@
+@HostAddress = http://localhost:8080
+
+POST {{HostAddress}}/api/cards
+Content-Type: application/json
+
+{
+  "cardNumber": "4111111111111111",
+  "cardholderName": "Maria de Souza",
+  "birthDate": "1990-05-20"
+}
+

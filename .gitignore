@@ -1,0 +1,14 @@
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+.dotnet/
+.tools/
+TestResults/
+*.user
+*.suo
+*.nupkg
+*.snupkg
+docker-data/
+
